@@ -1,0 +1,57 @@
+#!/bin/bash
+# Idempotent: if the effective Gate proxy is socks5/socks5h on localhost, make sure
+# that port is listening before a Gate call. No-op for direct or remote proxies.
+# Never switches to direct. Optional auto-start: set ENSURE_TUNNEL_SCRIPT to an
+# executable that brings the SOCKS port up (for example an ssh -D wrapper).
+set -euo pipefail
+ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+GT="$ROOT"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+if [ -n "${GATEBOT_PYTHON:-}" ]; then
+  PY="$GATEBOT_PYTHON"
+elif [ -x "$ROOT/venv/bin/python" ]; then
+  PY="$ROOT/venv/bin/python"
+else
+  PY="python3"
+fi
+TUNNEL="${ENSURE_TUNNEL_SCRIPT:-}"
+LOG=$GT/data/tunnel_events.log
+WAIT=${ENSURE_TUNNEL_WAIT:-15}
+mkdir -p "$GT/data"
+
+read -r HOST PORT < <(cd "$GT" && "$PY" -c '
+from gatebot.client import resolve_network, _load_network
+n = resolve_network(_load_network())
+p = n["proxy"] or ""
+if p.split("://")[0] in ("socks5", "socks5h") and n["host"] in ("127.0.0.1", "localhost", "::1"):
+    print(n["host"], n["port"])
+' 2>/dev/null) || true
+[ -z "${PORT:-}" ] && exit 0   # direct or non-local proxy: nothing to do
+
+listening() { (exec 3<>"/dev/tcp/$HOST/$PORT") 2>/dev/null; }
+log() { echo "$(date '+%F %T %z') [$$ ${CALLER:-?}] $*" >> "$LOG"; }
+
+listening && exit 0         # fast path: tunnel up
+
+exec 9>"$GT/data/tunnel.lock"
+flock -w 30 9 || { log "could not get tunnel.lock"; exit 1; }
+listening && exit 0         # another wrapper brought it up while we waited
+
+if [ -n "$TUNNEL" ] && { pgrep -f "^/bin/bash $TUNNEL" >/dev/null || pgrep -f "bash $TUNNEL" >/dev/null; }; then
+  log "port $PORT down but tunnel script running (reconnecting); waiting up to ${WAIT}s"
+elif [ -n "$TUNNEL" ]; then
+  if [ ! -x "$TUNNEL" ]; then log "port $PORT down and $TUNNEL missing"; echo "ensure-tunnel: $TUNNEL missing" >&2; exit 1; fi
+  setsid "$TUNNEL" </dev/null >/dev/null 2>&1 9>&- &   # 9>&-: child must not inherit tunnel.lock
+  log "port $PORT down, no tunnel process: started $TUNNEL (pid $!)"
+else
+  log "port $PORT down and ENSURE_TUNNEL_SCRIPT is not set; not auto-starting"
+  echo "ensure-tunnel: SOCKS port $HOST:$PORT is down; set ENSURE_TUNNEL_SCRIPT to auto-start a tunnel" >&2
+  exit 1
+fi
+for _ in $(seq 1 "$WAIT"); do
+  listening && { log "port $PORT listening"; exit 0; }
+  sleep 1
+done
+log "port $PORT still down after ${WAIT}s (Gate calls will fail closed)"
+echo "ensure-tunnel: SOCKS port $HOST:$PORT not up after ${WAIT}s" >&2
+exit 1

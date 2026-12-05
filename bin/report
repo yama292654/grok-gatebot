@@ -1,0 +1,5 @@
+#!/bin/sh
+# wrapper: report  (extra args are passed through)
+. "$(dirname "$0")/_env.sh"
+CALLER=report "$ROOT/bin/ensure-tunnel" || true
+exec flock -w 240 "$ROOT/data/report.lock" "$PY" -m gatebot report "$@"

@@ -1,0 +1,5 @@
+#!/bin/sh
+# wrapper: risk-check  (extra args are passed through)
+. "$(dirname "$0")/_env.sh"
+CALLER=risk-check "$ROOT/bin/ensure-tunnel" || true
+exec flock -w 240 "$ROOT/data/orders.lock" "$PY" -m gatebot risk-check "$@"

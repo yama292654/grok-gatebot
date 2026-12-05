@@ -1,0 +1,5 @@
+#!/bin/sh
+# wrapper: scan  (extra args are passed through)
+. "$(dirname "$0")/_env.sh"
+CALLER=scan "$ROOT/bin/ensure-tunnel" || true
+exec flock -w 240 "$ROOT/data/scan.lock" "$PY" -m gatebot scan --refresh-sources "$@"

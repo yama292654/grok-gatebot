@@ -1,0 +1,4 @@
+#!/bin/sh
+# wrapper: decisions  (read-only summary of why signals were not taken)
+. "$(dirname "$0")/_env.sh"
+exec "$PY" -m gatebot decisions "$@"

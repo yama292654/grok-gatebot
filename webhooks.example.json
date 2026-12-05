@@ -1,0 +1,31 @@
+{
+  "_comment": "Copy this file to data/webhooks.json and fill in each job's webhook URL. Never put real tokens or signing secrets in this example file or in logs. If data/webhooks.json is missing, or a job's url is empty, the zero-AI runner only appends to logs/zero_ai.log and does not crash. Optional secret_file + signature_header enable Stripe-style HMAC-SHA256 signing: header value is t=<unix>,v1=<hex> over b'{ts}.' + the exact JSON POST body bytes. secret_file paths are relative to the repo root unless absolute.",
+  "timeout_sec": 15,
+  "dedupe_cooldown_sec": 1800,
+  "endpoints": {
+    "risk": {
+      "url": "",
+      "secret_file": "data/secrets/risk.secret",
+      "signature_header": "X-Gate-Signature",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    "scan": {
+      "url": "",
+      "secret_file": "data/secrets/scan.secret",
+      "signature_header": "X-Gate-Signature",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    "trade": {
+      "url": "",
+      "secret_file": "data/secrets/trade.secret",
+      "signature_header": "X-Gate-Signature",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    }
+  }
+}

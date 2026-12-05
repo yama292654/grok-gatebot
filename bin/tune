@@ -1,0 +1,5 @@
+#!/bin/sh
+# wrapper: tune  (extra args are passed through)
+. "$(dirname "$0")/_env.sh"
+CALLER=tune "$ROOT/bin/ensure-tunnel" || true
+exec flock -w 240 "$ROOT/data/tune.lock" "$PY" -m gatebot tune "$@"

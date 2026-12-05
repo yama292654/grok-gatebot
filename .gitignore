@@ -1,0 +1,27 @@
+# Runtime data, secrets, and logs
+data/
+logs/
+*.db
+*.db-journal
+.env
+*.bak
+
+# Local config (keep config.example.yaml)
+# Uncomment the next line if you keep a private config.yaml with local overrides.
+# config.yaml
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,135 @@
+# Gate.io USDT perpetual auto-trading config (example).
+# Copy this file to config.yaml and adjust as needed.
+# HARD CAPS: the code clamps these to absolute ceilings (gatebot/config.py: ABSOLUTE_*).
+# Editing them here can only make them STRICTER; self-improvement (tune) never touches this file.
+#
+# Secrets do not belong in this file. Set them via environment variables:
+#   GATE_API_KEY / GATE_API_SECRET   — Gate.io API credentials (required for live trading)
+#   GATE_PROXY / GATE_REQUIRE_PROXY  — optional proxy override
+#   GATE_POSTMORTEM_URL / GATE_POSTMORTEM_SECRET_FILE — optional closed-position webhook
+
+network:
+  # Egress for all Gate REST calls. Empty = direct. Env GATE_PROXY overrides (GATE_PROXY="" forces direct).
+  # Examples: socks5h://127.0.0.1:1080 (ssh -D 1080)  |  http://127.0.0.1:8888
+  proxy: ""
+  # true = live order/leverage calls refuse when the proxy is missing or unreachable (fail closed, never direct).
+  # Env GATE_REQUIRE_PROXY=1 overrides.
+  require_proxy: false
+
+hard_caps:
+  max_leverage: 20              # absolute ceiling 20x
+  min_leverage: 10              # every trade uses leverage in [min_leverage, max_leverage]; picks the highest that keeps
+                                # the stop within stop_vs_liq_safety of liquidation, else the signal is skipped
+  daily_loss_limit_pct: 0.15    # 15% of start-of-day equity -> no new positions until next day (Asia/Shanghai)
+  risk_per_trade_min_pct: 0.03  # per-trade risk floor 3% of equity
+  risk_per_trade_max_pct: 0.05  # per-trade risk ceiling 5% of equity
+  require_stop_loss: true       # cannot be disabled; every entry gets a stop-loss trigger order
+  stop_vs_liq_safety: 0.8       # stop distance must be <= 80% of the estimated liquidation distance
+
+risk:
+  max_open_positions: 5
+  max_margin_per_trade_pct: 0.25   # margin of a single position <= 25% of equity
+  max_total_margin_pct: 0.70       # total position margin <= 70% of equity
+  min_equity_usdt: 5               # below this, don't trade
+  liq_warn_pct: 0.03               # risk-check: mark within 3% of liquidation -> alert, unless a stop triggers safely first
+  liq_stop_gap_pct: 0.005          # a stop "protects" only if it sits >= 0.5% (of mark) before the liquidation price
+  liq_add_margin: false            # remediation step 1 (off until verified live): add isolated margin to push liq past the stop
+  liq_remediate_cooldown_min: 10   # after one remediation, if still unsafe on a later run -> one clean close (no loops)
+  reduce_fraction: 0.5             # risk-check reduce size (only for leverage-cap violations now, never for liq_warn)
+  flatten_on_daily_limit: false    # if true, risk-check also closes all positions when daily limit hit
+  max_slippage_pct: 0.004          # limit_ioc entry price cap vs last price
+  max_stop_pct: 0.10               # skip signals whose ATR stop is > 10% away
+
+universe:
+  settle: usdt
+  majors: [BTC_USDT, ETH_USDT, SOL_USDT, BNB_USDT, XRP_USDT, DOGE_USDT]
+  top_gainers: 10
+  top_losers: 10
+  min_quote_volume_24h: 5000000    # USDT 24h volume filter for gainers/losers
+  watchlist_min_quote_volume_24h: 250000   # source coins are often thin on Gate; below this they are skipped
+  exclude_contract_types: [stocks, indices, metals, forex, commodities]   # crypto only
+  exclude: []
+
+execution:
+  entry_type: limit_ioc            # market | limit_ioc (limit IOC at last +/- risk.max_slippage_pct; unfilled part is dropped)
+  stop_anchor: fill                # fill = stop re-anchored on the actual fill at the planned stop distance (same risk / liq
+                                   # ratio as planned, rounded toward the fill); signal = keep the signal's stop price
+  margin_mode: isolated            # leverage set per position via dual_comp endpoint (account is dual mode)
+  sl_price_type: 1                 # 0 last, 1 mark, 2 index (mark avoids wick stop-outs)
+  tp_price_type: 0
+  order_text_prefix: t-gb
+  manage_external_positions: false # trend-flip / max-hold exits only for positions gatebot opened (manual ones untouched)
+  partial_tp:                      # new entries only: TP1 closes part at +tp1_r R, rest at the strategy TP (rr R);
+    enabled: true                  # after TP1 fills the stop moves to entry +/- breakeven_buffer_pct
+    tp1_r: 1.0
+    tp1_fraction: 0.5              # TP1 size = floor(filled * fraction); single TP if either part would be < 1 contract
+    breakeven_buffer_pct: 0.1      # percent (0.1 = 0.1%) beyond entry, covers fees
+  max_signal_deviation_atr: 0.5  # skip entry if |last - signal_price| > this × ATR (favourable or adverse)
+  signal_max_age_minutes: 60     # skip if the closed bar ended more than this many minutes ago (one 1h bar:
+                                 # mid-hour retries until the next bar close). Use the string "interval" to
+                                 # track the strategy interval automatically. failed_breakout / 0.5 ATR still apply.
+  ranking:                       # when more plan-ok signals than free slots, sort by these keys (not scan order)
+    enabled: true
+    keys:
+      - {field: btc_aligned, order: desc}     # signal side matches BTC_USDT 1h EMA20 vs EMA50 (computed once per run)
+      - {field: stop_pct, order: asc}         # tighter stop first
+      - {field: quote_vol_24h, order: desc}   # higher 24h quote volume first
+
+backtest:
+  taker_fee: 0.00075
+  slippage: 0.0005
+  candles: 1000
+
+tuning:
+  min_trades: 15
+  improve_margin: 0.05             # validation score must beat current by 5%
+  train_fraction: 0.7
+  samples: 60
+  window_days: 7                   # score on the last 7 days
+  require_positive_score: false    # true = never adopt a set whose 7d backtest score is <= 0
+  check_prior_window: true         # new params must also not lose vs current on the 7 days before that
+
+# Default tunable strategy params. The effective params are these defaults overlaid by data/params.json
+# (written only by `tune` when a new set beats the current one). risk_pct is clamped to the hard caps.
+strategy_defaults:
+  interval: 1h
+  ema_fast: 20
+  ema_slow: 50
+  breakout_len: 20
+  atr_len: 14
+  atr_stop_mult: 2.0
+  rr: 2.5
+  max_chase_atr: 1.0
+  min_atr_pct: 0.004
+  max_hold_bars: 48
+  risk_pct: 0.03
+
+sources:
+  michill:
+    enabled: true
+    url: https://michill.ai/api/summary/public-dashboard
+    sections: [entryWindow, earlyEntryRadar]   # pools to import; overheated/risk pools are used as exclusions
+    exclude_sections: [overheated, riskWinnersReview, delistRiskWatch]
+    allowed_stages: [PROBE, SETUP, WAIT_PULLBACK, IGNITION_EARLY]
+    ttl_hours: 6
+  telegram:
+    enabled: true          # no login: t.me/s/<name> preview for channels, per-post embeds for public groups
+    channels: [fanalphalab, fanalphaa, nine_DeFi999, oxnoxflow]
+    start_ids: {fanalphaa: 6805}   # hint for groups without preview (search starts here, then data/tg_state.json)
+    lookback_hours: 6
+    ttl_hours: 6
+    max_group_msgs: 200
+    min_mentions_channel: 1
+    min_mentions_group: 2  # group chatter is noisy; need >= 2 mentions in the window
+
+# Closed-position postmortem webhook (any live close: stop, TP, liquidation, manual, external).
+# Sent by risk-check --act and trade --live, deduplicated in trading.db table postmortems.
+# Leave url empty, or set GATE_POSTMORTEM_URL. Never commit a real webhook URL or signing secret.
+postmortem:
+  enabled: true
+  url: ""                          # or env GATE_POSTMORTEM_URL
+  secret_file: data/secrets/postmortem.secret  # or env GATE_POSTMORTEM_SECRET_FILE
+  signature_header: X-Gate-Signature   # t=<unix>,v1=<hex hmac-sha256(secret, b"<t>." + body)> (same as zero_ai_runner)
+  timeout_sec: 10
+  lookback_hours: 72                   # only closes newer than this are considered
+  max_attempts: 5
